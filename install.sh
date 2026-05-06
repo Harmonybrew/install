@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/zsh
 
 # We don't need return codes for "$(command)", only stdout is needed.
 # Allow `[[ -n "$(command)" ]]`, `func "$(command)"`, pipes, etc.
@@ -14,9 +14,9 @@ abort() {
 # Fail fast with a concise message when not using bash
 # Single brackets are needed here for POSIX compatibility
 # shellcheck disable=SC2292
-if [ -z "${BASH_VERSION:-}" ]
+if [[ -z "${ZSH_VERSION:-}" ]]
 then
-  abort "Bash is required to interpret this script."
+  abort "Zsh is required to interpret this script."
 fi
 
 # Check if script is run with force-interactive mode in CI
@@ -134,15 +134,16 @@ else
   ohai 'Running in non-interactive mode because `$NONINTERACTIVE` is set.'
 fi
 
-# USER isn't always set so provide a fall back for the installer and subprocesses.
-if [[ -z "${USER-}" ]]
+# First check OS.
+OHOS_MUSL_LIBC="/lib/ld-musl-aarch64.so.1"
+if [[ -f "${OHOS_MUSL_LIBC}" ]] && strings ${OHOS_MUSL_LIBC} 2>/dev/null | grep -q "OHOS" &>/dev/null
 then
-  USER="$(chomp "$(id -un)")"
-  export USER
+  OS="Linux"
+  HOMEBREW_ON_OHOS=1
+else
+  abort "Harmonybrew is only supported on OpenHarmony and HarmonyOS"
 fi
 
-# First check OS.
-OS="$(uname)"
 if [[ "${OS}" == "Linux" ]]
 then
   HOMEBREW_ON_LINUX=1
@@ -179,6 +180,24 @@ then
   GROUP="admin"
   TOUCH=("/usr/bin/touch")
   INSTALL=("/usr/bin/install" -d -o "root" -g "wheel" -m "0755")
+elif [[ -n ${HOMEBREW_ON_OHOS} ]]
+then
+  UNAME_MACHINE="$(uname -m)"
+
+  # On Linux, this script installs to /home/linuxbrew/.linuxbrew only
+  HOMEBREW_PREFIX="/storage/Users/currentUser/.harmonybrew"
+  HOMEBREW_REPOSITORY="${HOMEBREW_PREFIX}/Homebrew"
+  CACHE_HOME="${XDG_CACHE_HOME:-${HOME}/.cache}"
+  HOMEBREW_CACHE="${CACHE_HOME}/Homebrew"
+  
+  HOMEBREW_BREW_TAR="brew.tar.gz"
+  HOMEBREW_BREW_TAR_REMOTE="https://harmonybrew.atomgit.com/brew/${HOMEBREW_BREW_TAR}"
+  HAVE_INSTALLED=""
+
+  STAT_PRINTF=("/bin/stat" "-c")
+  PERMISSION_FORMAT="%a"
+  TOUCH=("/bin/touch")
+  INSTALL=("/bin/install" -d -m "0755")
 else
   UNAME_MACHINE="$(uname -m)"
 
@@ -197,8 +216,8 @@ else
 fi
 CHMOD=("/bin/chmod")
 MKDIR=("/bin/mkdir" "-p")
-HOMEBREW_BREW_DEFAULT_GIT_REMOTE="https://github.com/Homebrew/brew"
-HOMEBREW_CORE_DEFAULT_GIT_REMOTE="https://github.com/Homebrew/homebrew-core"
+HOMEBREW_BREW_DEFAULT_GIT_REMOTE="https://gitcode.com/Harmonybrew/brew.git"
+HOMEBREW_CORE_DEFAULT_GIT_REMOTE="https://gitcode.com/Harmonybrew/homebrew-core.git"
 
 # Use remote URLs of Homebrew repositories from environment if set.
 HOMEBREW_BREW_GIT_REMOTE="${HOMEBREW_BREW_GIT_REMOTE:-"${HOMEBREW_BREW_DEFAULT_GIT_REMOTE}"}"
@@ -231,20 +250,18 @@ export HOMEBREW_NO_ANALYTICS_MESSAGE_OUTPUT=1
 
 unset HAVE_SUDO_ACCESS # unset this from the environment
 
-# create paths.d file for /opt/homebrew installs
-# (/usr/local/bin is already in the PATH)
-if [[ -d "/etc/paths.d" && "${HOMEBREW_PREFIX}" != "/usr/local" && -x "$(command -v tee)" ]]
-then
-  ADD_PATHS_D=1
-fi
-
 have_sudo_access() {
-  if [[ ! -x "/usr/bin/sudo" ]]
+  if [[ -n "${HOMEBREW_ON_OHOS}" ]]
   then
     return 1
   fi
 
-  local -a SUDO=("/usr/bin/sudo")
+  if [[ ! -x "/bin/sudo" ]]
+  then
+    return 1
+  fi
+
+  local -a SUDO=("/bin/sudo")
   if [[ -n "${SUDO_ASKPASS-}" ]]
   then
     SUDO+=("-A")
@@ -306,8 +323,8 @@ execute_sudo() {
     then
       args=("-A" "${args[@]}")
     fi
-    ohai "/usr/bin/sudo" "${args[@]}"
-    execute "/usr/bin/sudo" "${args[@]}"
+    ohai "/bin/sudo" "${args[@]}"
+    execute "/bin/sudo" "${args[@]}"
   else
     ohai "${args[@]}"
     execute "${args[@]}"
@@ -360,6 +377,7 @@ version_lt() {
 }
 
 check_run_command_as_root() {
+  [[ "${HOMEBREW_ON_OHOS}" == "0" ]] || return
   [[ "${EUID:-${UID}}" == "0" ]] || return
 
   # Allow Azure Pipelines/GitHub Actions/Docker/Concourse/Kubernetes to do everything as root (as it's normal there)
@@ -397,22 +415,6 @@ exists_but_not_writable() {
   [[ -e "$1" ]] && ! [[ -r "$1" && -w "$1" && -x "$1" ]]
 }
 
-get_owner() {
-  "${STAT_PRINTF[@]}" "%u" "$1"
-}
-
-file_not_owned() {
-  [[ "$(get_owner "$1")" != "$(id -u)" ]]
-}
-
-get_group() {
-  "${STAT_PRINTF[@]}" "%g" "$1"
-}
-
-file_not_grpowned() {
-  [[ " $(id -G "${USER}") " != *" $(get_group "$1") "* ]]
-}
-
 # Please sync with 'test_ruby()' in 'Library/Homebrew/utils/ruby.sh' from the Homebrew/brew repository.
 test_ruby() {
   if [[ ! -x "$1" ]]
@@ -439,7 +441,7 @@ test_curl() {
 
   local curl_version_output curl_name_and_version
   curl_version_output="$("$1" --version 2>/dev/null)"
-  curl_name_and_version="${curl_version_output%% (*}"
+  curl_name_and_version="${curl_version_output%% \(*}"
   version_ge "$(major_minor "${curl_name_and_version##* }")" "$(major_minor "${REQUIRED_CURL_VERSION}")"
 }
 
@@ -453,7 +455,7 @@ test_git() {
   git_version_output="$("$1" --version 2>/dev/null)"
   if [[ "${git_version_output}" =~ "git version "([^ ]*).* ]]
   then
-    version_ge "$(major_minor "${BASH_REMATCH[1]}")" "$(major_minor "${REQUIRED_GIT_VERSION}")"
+    version_ge "$(major_minor "${BASH_REMATCH[1]:-${match[1]}}")" "$(major_minor "${REQUIRED_GIT_VERSION}")"
   else
     abort "Unexpected Git version: '${git_version_output}'!"
   fi
@@ -462,7 +464,7 @@ test_git() {
 # Search for the given executable in PATH (avoids a dependency on the `which` command)
 which() {
   # Alias to Bash built-in command `type -P`
-  type -P "$@"
+  whence -p "$@"
 }
 
 # Search PATH for the specified program that satisfies Homebrew requirements
@@ -498,7 +500,7 @@ outdated_glibc() {
   version_lt "${glibc_version}" "${REQUIRED_GLIBC_VERSION}"
 }
 
-if [[ -n "${HOMEBREW_ON_LINUX-}" ]] && no_usable_ruby
+if [[ -n "${HOMEBREW_ON_LINUX-}" && -z "${HOMEBREW_ON_OHOS}" ]] && no_usable_ruby
 then
   if outdated_glibc
   then
@@ -516,42 +518,13 @@ EOABORT
   fi
 fi
 
-# Invalidate sudo timestamp before exiting (if it wasn't active before).
-if [[ -x /usr/bin/sudo ]] && ! /usr/bin/sudo -n -v 2>/dev/null
-then
-  trap '/usr/bin/sudo -k' EXIT
-fi
-
 # Things can fail later if `pwd` doesn't exist.
 # Also sudo prints a warning message for no good reason
-cd "/usr" || exit 1
+cd "$HOME" || exit 1
 
 ####################################################################### script
 
-# shellcheck disable=SC2016
-ohai 'Checking for `sudo` access (which may request your password)...'
-
-if [[ -n "${HOMEBREW_ON_MACOS-}" ]]
-then
-  [[ "${EUID:-${UID}}" == "0" ]] || have_sudo_access
-elif ! [[ -w "${HOMEBREW_PREFIX}" ]] &&
-     ! [[ -w "/home/linuxbrew" ]] &&
-     ! [[ -w "/home" ]] &&
-     ! have_sudo_access
-then
-  abort "$(
-    cat <<EOABORT
-Insufficient permissions to install Homebrew to "${HOMEBREW_PREFIX}" (the default prefix).
-
-Alternative (unsupported) installation methods are available at:
-https://docs.brew.sh/Installation#alternative-installs
-
-Please note this will require most formula to build from source, a buggy, slow and energy-inefficient experience.
-We will close any issues without response for these unsupported configurations.
-EOABORT
-  )"
-fi
-HOMEBREW_CORE="${HOMEBREW_REPOSITORY}/Library/Taps/homebrew/homebrew-core"
+HOMEBREW_CORE="${HOMEBREW_REPOSITORY}/Library/Taps/harmonybrew/homebrew-core"
 
 check_run_command_as_root
 
@@ -630,10 +603,6 @@ echo "${HOMEBREW_PREFIX}/share/man/man1/brew.1"
 echo "${HOMEBREW_PREFIX}/share/zsh/site-functions/_brew"
 echo "${HOMEBREW_PREFIX}/etc/bash_completion.d/brew"
 echo "${HOMEBREW_REPOSITORY}"
-if [[ -n "${ADD_PATHS_D-}" ]]
-then
-  echo "/etc/paths.d/homebrew"
-fi
 
 # Keep relatively in sync with
 # https://github.com/Homebrew/brew/blob/HEAD/Library/Homebrew/keg.rb
@@ -705,43 +674,6 @@ then
   chmods+=("${user_chmods[@]}")
 fi
 
-chowns=()
-chgrps=()
-if [[ "${#chmods[@]}" -gt 0 ]]
-then
-  for dir in "${chmods[@]}"
-  do
-    if file_not_owned "${dir}"
-    then
-      chowns+=("${dir}")
-    fi
-    if file_not_grpowned "${dir}"
-    then
-      chgrps+=("${dir}")
-    fi
-  done
-fi
-
-if [[ "${#group_chmods[@]}" -gt 0 ]]
-then
-  ohai "The following existing directories will be made group writable:"
-  printf "%s\n" "${group_chmods[@]}"
-fi
-if [[ "${#user_chmods[@]}" -gt 0 ]]
-then
-  ohai "The following existing directories will be made writable by user only:"
-  printf "%s\n" "${user_chmods[@]}"
-fi
-if [[ "${#chowns[@]}" -gt 0 ]]
-then
-  ohai "The following existing directories will have their owner set to ${tty_underline}${USER}${tty_reset}:"
-  printf "%s\n" "${chowns[@]}"
-fi
-if [[ "${#chgrps[@]}" -gt 0 ]]
-then
-  ohai "The following existing directories will have their group set to ${tty_underline}${GROUP}${tty_reset}:"
-  printf "%s\n" "${chgrps[@]}"
-fi
 if [[ "${#mkdirs[@]}" -gt 0 ]]
 then
   ohai "The following new directories will be created:"
@@ -780,32 +712,11 @@ fi
 if [[ -z "${NONINTERACTIVE-}" ]]
 then
   ring_bell
-  wait_for_user
+  #wait_for_user
 fi
 
-if [[ -d "${HOMEBREW_PREFIX}" ]]
+if ! [[ -d "${HOMEBREW_PREFIX}" ]]
 then
-  if [[ "${#chmods[@]}" -gt 0 ]]
-  then
-    execute_sudo "${CHMOD[@]}" "u+rwx" "${chmods[@]}"
-  fi
-  if [[ "${#group_chmods[@]}" -gt 0 ]]
-  then
-    execute_sudo "${CHMOD[@]}" "g+rwx" "${group_chmods[@]}"
-  fi
-  if [[ "${#user_chmods[@]}" -gt 0 ]]
-  then
-    execute_sudo "${CHMOD[@]}" "go-w" "${user_chmods[@]}"
-  fi
-  if [[ "${#chowns[@]}" -gt 0 ]]
-  then
-    execute_sudo "${CHOWN[@]}" "${USER}" "${chowns[@]}"
-  fi
-  if [[ "${#chgrps[@]}" -gt 0 ]]
-  then
-    execute_sudo "${CHGRP[@]}" "${GROUP}" "${chgrps[@]}"
-  fi
-else
   execute_sudo "${INSTALL[@]}" "${HOMEBREW_PREFIX}"
 fi
 
@@ -817,15 +728,12 @@ then
   then
     execute_sudo "${CHMOD[@]}" "go-w" "${mkdirs_user_only[@]}"
   fi
-  execute_sudo "${CHOWN[@]}" "${USER}" "${mkdirs[@]}"
-  execute_sudo "${CHGRP[@]}" "${GROUP}" "${mkdirs[@]}"
 fi
 
 if ! [[ -d "${HOMEBREW_REPOSITORY}" ]]
 then
   execute_sudo "${MKDIR[@]}" "${HOMEBREW_REPOSITORY}"
 fi
-execute_sudo "${CHOWN[@]}" "-R" "${USER}:${GROUP}" "${HOMEBREW_REPOSITORY}"
 
 if ! [[ -d "${HOMEBREW_CACHE}" ]]
 then
@@ -834,14 +742,6 @@ fi
 if exists_but_not_writable "${HOMEBREW_CACHE}"
 then
   execute_sudo "${CHMOD[@]}" "g+rwx" "${HOMEBREW_CACHE}"
-fi
-if file_not_owned "${HOMEBREW_CACHE}"
-then
-  execute_sudo "${CHOWN[@]}" "-R" "${USER}" "${HOMEBREW_CACHE}"
-fi
-if file_not_grpowned "${HOMEBREW_CACHE}"
-then
-  execute_sudo "${CHGRP[@]}" "-R" "${GROUP}" "${HOMEBREW_CACHE}"
 fi
 if [[ -d "${HOMEBREW_CACHE}" ]]
 then
@@ -894,8 +794,82 @@ EOABORT
   )"
 fi
 
+if ! command -v curl >/dev/null
+then
+  abort "$(
+    cat <<EOABORT
+You must install cURL before installing Homebrew. See:
+  ${tty_underline}https://docs.brew.sh/Installation${tty_reset}
+EOABORT
+  )"
+elif [[ -n "${HOMEBREW_ON_LINUX-}" ]]
+then
+  USABLE_CURL="$(find_tool curl)"
+  if [[ -z "${USABLE_CURL}" ]]
+  then
+    abort "$(
+      cat <<EOABORT
+The version of cURL that was found does not satisfy requirements for Homebrew.
+Please install cURL ${REQUIRED_CURL_VERSION} or newer and add it to your PATH.
+EOABORT
+    )"
+  elif [[ "${USABLE_CURL}" != /usr/bin/curl ]]
+  then
+    export HOMEBREW_CURL_PATH="${USABLE_CURL}"
+    ohai "Found cURL: ${HOMEBREW_CURL_PATH}"
+  fi
+fi
+
+(
+  [[ ! -f ${HOMEBREW_REPOSITORY}/bin/brew ]] || return 
+  ohai "Downloading and installing Homebrew by curl..."
+  cd "${HOMEBREW_PREFIX}" >/dev/null || return
+
+  CURL_HEAD_ARGS=(
+    "-s"
+    "-I"
+    "-o" "/dev/null"
+    "-w" "%{http_code}\n"
+  )
+  "${USABLE_CURL}" "${CURL_HEAD_ARGS[@]}" "${HOMEBREW_BREW_TAR_REMOTE}" | grep -q "200"
+  [[ $? == 0 ]] || return
+
+  CURL_ARGS=(
+  "--disable"
+  "--cookie" "/dev/null"
+  "--globoff"
+  "--fail"
+  "--remote-time"
+  "--location"
+  "--compressed"
+  "--speed-limit" "100"
+  "--speed-time" "5"
+  "--show-error"
+  )
+  "${USABLE_CURL}" "${CURL_ARGS[@]}" "-o" "${HOMEBREW_BREW_TAR}" "${HOMEBREW_BREW_TAR_REMOTE}"
+
+  if [[ -f "${HOMEBREW_BREW_TAR}" ]]
+  then
+    if tar zxf "${HOMEBREW_BREW_TAR}" > /dev/null 2>&1
+    then
+      [[ -d "${HOMEBREW_REPOSITORY}" ]] && rm -rf "${HOMEBREW_REPOSITORY}"
+      execute "mv" "brew" "Homebrew"
+      execute "ln" "-sf" "${HOMEBREW_REPOSITORY}/bin/brew" "${HOMEBREW_PREFIX}/bin/brew"
+    else
+      [[ -d "brew" ]] && rm -rf "brew"
+    fi
+    
+    rm "${HOMEBREW_BREW_TAR}"
+  fi
+)
+
+if [[ -f "${HOMEBREW_REPOSITORY}/bin/brew" ]]
+then
+  HAVE_INSTALLED=1
+fi
+
 USABLE_GIT=/usr/bin/git
-if [[ -n "${HOMEBREW_ON_LINUX-}" ]]
+if [[ -n "${HOMEBREW_ON_LINUX-}" && -z "${HAVE_INSTALLED}" ]]
 then
   USABLE_GIT="$(find_tool git)"
   if [[ -z "$(command -v git)" ]]
@@ -923,34 +897,12 @@ EOABORT
   fi
 fi
 
-if ! command -v curl >/dev/null
-then
-  abort "$(
-    cat <<EOABORT
-You must install cURL before installing Homebrew. See:
-  ${tty_underline}https://docs.brew.sh/Installation${tty_reset}
-EOABORT
-  )"
-elif [[ -n "${HOMEBREW_ON_LINUX-}" ]]
-then
-  USABLE_CURL="$(find_tool curl)"
-  if [[ -z "${USABLE_CURL}" ]]
-  then
-    abort "$(
-      cat <<EOABORT
-The version of cURL that was found does not satisfy requirements for Homebrew.
-Please install cURL ${REQUIRED_CURL_VERSION} or newer and add it to your PATH.
-EOABORT
-    )"
-  elif [[ "${USABLE_CURL}" != /usr/bin/curl ]]
-  then
-    export HOMEBREW_CURL_PATH="${USABLE_CURL}"
-    ohai "Found cURL: ${HOMEBREW_CURL_PATH}"
-  fi
-fi
-
-ohai "Downloading and installing Homebrew..."
 (
+  # check brew have installed by curl
+  [[ -z "${HAVE_INSTALLED}" ]] || return 0
+  ohai "Downloading and installing Homebrew by git..."
+ 
+  # install brew by git
   cd "${HOMEBREW_REPOSITORY}" >/dev/null || return
 
   # we do it in four steps to avoid merge errors when reinstalling
@@ -1018,19 +970,15 @@ ohai "Downloading and installing Homebrew..."
       cd "${HOMEBREW_REPOSITORY}" >/dev/null || return
     ) || exit 1
   fi
+) || exit 1
 
-  if [[ -n "${ADD_PATHS_D-}" ]]
-  then
-    execute_sudo "${MKDIR[@]}" /etc/paths.d
-    echo "${HOMEBREW_PREFIX}/bin" | execute_sudo tee /etc/paths.d/homebrew
-    execute_sudo "${CHOWN[@]}" root:wheel /etc/paths.d/homebrew
-    execute_sudo "${CHMOD[@]}" "a+r" /etc/paths.d/homebrew
-  elif [[ ":${PATH}:" != *":${HOMEBREW_PREFIX}/bin:"* ]]
+(
+  if [[ ":${PATH}:" != *":${HOMEBREW_PREFIX}/bin:"* ]]
   then
     PATH_WARN=1
   fi
 
-  execute "${HOMEBREW_PREFIX}/bin/brew" "update" "--force" "--quiet"
+  execute "zsh" "${HOMEBREW_PREFIX}/bin/brew" "update" "--force"
 
   if [[ -n "${PATH_WARN-}" ]]
   then
@@ -1045,51 +993,27 @@ echo
 
 ring_bell
 
-# Use an extra newline and bold to avoid this being missed.
-ohai "Homebrew has enabled anonymous aggregate formulae and cask analytics."
-echo "$(
-  cat <<EOS
-${tty_bold}Read the analytics documentation (and how to opt-out) here:
-  ${tty_underline}https://docs.brew.sh/Analytics${tty_reset}
-No analytics data has been sent yet (nor will any be during this ${tty_bold}install${tty_reset} run).
-EOS
-)
-"
-
-ohai "Homebrew is run entirely by unpaid volunteers. Please consider donating:"
-echo "$(
-  cat <<EOS
-  ${tty_underline}https://github.com/Homebrew/brew#donations${tty_reset}
-EOS
-)
-"
-
 (
+  [[ -z "${HAVE_INSTALLED}" ]] || return 0
   cd "${HOMEBREW_REPOSITORY}" >/dev/null || return
-  execute "${USABLE_GIT}" "config" "--replace-all" "homebrew.analyticsmessage" "true"
-  execute "${USABLE_GIT}" "config" "--replace-all" "homebrew.caskanalyticsmessage" "true"
+  execute "${USABLE_GIT}" "config" "--replace-all" "homebrew.analyticsmessage" "false"
+  execute "${USABLE_GIT}" "config" "--replace-all" "homebrew.caskanalyticsmessage" "false"
 ) || exit 1
 
 ohai "Next steps:"
+SHELL=$(realpath /proc/$PPID/exe)
 case "${SHELL}" in
   */bash*)
-    if [[ -n "${HOMEBREW_ON_LINUX-}" ]]
-    then
-      shell_rcfile="${HOME}/.bashrc"
-    else
-      shell_rcfile="${HOME}/.bash_profile"
-    fi
+    shell_rcfile="${HOME}/.bashrc"
     ;;
   */zsh*)
-    if [[ -n "${HOMEBREW_ON_LINUX-}" ]]
-    then
-      shell_rcfile="${ZDOTDIR:-"${HOME}"}/.zshrc"
-    else
-      shell_rcfile="${ZDOTDIR:-"${HOME}"}/.zprofile"
-    fi
+    shell_rcfile="${ZDOTDIR:-"${HOME}"}/.zshrc"
     ;;
   */fish*)
     shell_rcfile="${HOME}/.config/fish/config.fish"
+    ;;
+  */sh*)
+    shell_rcfile="${HOME}/.mkshrc"
     ;;
   *)
     shell_rcfile="${ENV:-"${HOME}/.profile"}"
@@ -1126,39 +1050,3 @@ then
   printf "    echo '%s' >> ${shell_rcfile}\n" "${additional_shellenv_commands[@]}"
   printf "    %s\n" "${additional_shellenv_commands[@]}"
 fi
-
-if [[ -n "${HOMEBREW_ON_LINUX-}" ]]
-then
-  echo "- Install Homebrew's dependencies if you have sudo access:"
-
-  if [[ -x "$(command -v apt-get)" ]]
-  then
-    echo "    sudo apt-get install build-essential"
-  elif [[ -x "$(command -v dnf)" ]]
-  then
-    echo "    sudo dnf group install development-tools"
-  elif [[ -x "$(command -v yum)" ]]
-  then
-    echo "    sudo yum groupinstall 'Development Tools'"
-  elif [[ -x "$(command -v pacman)" ]]
-  then
-    echo "    sudo pacman -S base-devel"
-  elif [[ -x "$(command -v apk)" ]]
-  then
-    echo "    sudo apk add build-base"
-  fi
-
-  cat <<EOS
-  For more information, see:
-    ${tty_underline}https://docs.brew.sh/Homebrew-on-Linux${tty_reset}
-- We recommend that you install GCC:
-    brew install gcc
-EOS
-fi
-
-cat <<EOS
-- Run ${tty_bold}brew help${tty_reset} to get started
-- Further documentation:
-    ${tty_underline}https://docs.brew.sh${tty_reset}
-
-EOS

@@ -1,10 +1,10 @@
-#!/bin/bash
+#!/usr/bin/zsh
 
 # We don't need return codes for "$(command)", only stdout is needed.
 # Allow `[[ -n "$(command)" ]]`, `func "$(command)"`, pipes, etc.
 # shellcheck disable=SC2312
 
-set -u
+set -pu
 
 abort() {
   printf "%s\n" "$@" >&2
@@ -14,9 +14,9 @@ abort() {
 # Fail fast with a concise message when not using bash
 # Single brackets are needed here for POSIX compatibility
 # shellcheck disable=SC2292
-if [ -z "${BASH_VERSION:-}" ]
+if [[ -z "${ZSH_VERSION:-}" ]]
 then
-  abort "Bash is required to interpret this script."
+  abort "Zsh is required to interpret this script."
 fi
 
 # Check if script is run in POSIX mode
@@ -25,7 +25,7 @@ then
   abort 'Bash must not run in POSIX mode. Please unset POSIXLY_CORRECT and try again.'
 fi
 
-shopt -s extglob
+# shopt -s extglob
 
 strip_s() {
   local s
@@ -46,12 +46,12 @@ dir_children() {
 }
 
 # Set up temp dir
-tmpdir="/tmp/uninstall.$$"
+tmpdir="${TMPDIR:-/tmp}/uninstall.$$"
 mkdir -p "${tmpdir}" || abort "Unable to create temp dir '${tmpdir}'"
 trap '
   rm -fr "${tmpdir}"
   # Invalidate sudo timestamp before exiting
-  /usr/bin/sudo -k
+  # /bin/sudo -k
 ' EXIT
 
 # Default options
@@ -63,11 +63,24 @@ opt_skip_cache_and_logs=""
 # global status to indicate whether there is anything wrong.
 failed=false
 
-un="$(uname)"
+# use musl libc check ohos
+ohos_musl_libc="/lib/ld-musl-aarch64.so.1"
+if [[ -f "${ohos_musl_libc}" ]] && strings ${ohos_musl_libc} | grep -q "OHOS" &>/dev/null
+then
+  un="Linux"
+  linux_ohos=1
+else
+  abort "Harmonybrew is only supported on OpenHarmony and HarmonyOS"
+fi
+
 case "${un}" in
   Linux)
     ostype=linux
     homebrew_prefix_default=/home/linuxbrew/.linuxbrew
+    if [[ -n "${linux_ohos}" ]]
+    then
+      homebrew_prefix_default=/storage/Users/currentUser/.harmonybrew
+    fi
     ;;
   Darwin)
     ostype=macos
@@ -102,12 +115,17 @@ tty_reset="$(tty_escape 0)"
 unset HAVE_SUDO_ACCESS # unset this from the environment
 
 have_sudo_access() {
-  if [[ ! -x "/usr/bin/sudo" ]]
+  if [[ -n "${linux_ohos}" ]]
   then
     return 1
   fi
 
-  local -a SUDO=("/usr/bin/sudo")
+  if [[ ! -x "/bin/sudo" ]]
+  then
+    return 1
+  fi
+
+  local -a SUDO=("/bin/sudo")
   if [[ -n "${SUDO_ASKPASS-}" ]]
   then
     SUDO+=("-A")
@@ -183,8 +201,8 @@ execute_sudo() {
     then
       args=("-A" "${args[@]}")
     fi
-    ohai "/usr/bin/sudo" "${args[@]}"
-    system "/usr/bin/sudo" "${args[@]}"
+    ohai "/bin/sudo" "${args[@]}"
+    system "/bin/sudo" "${args[@]}"
   else
     ohai "${args[@]}"
     system "${args[@]}"
@@ -372,7 +390,8 @@ fi
 
 if [[ -t 0 && -z "${opt_force}" && -z "${opt_dry_run}" ]]
 then
-  read -rp "Are you sure you want to uninstall Homebrew? This will remove your installed packages! [y/N] "
+  echo -n "Are you sure you want to uninstall Homebrew? This will remove your installed packages! [y/N] "
+  read -r
   [[ "${REPLY}" == [yY]* ]] || abort
 fi
 
@@ -385,15 +404,15 @@ do
 done
 if [[ "${#paths[@]}" -gt 0 ]]
 then
-  args=("${paths[@]}" -type l -lname '*/Cellar/*')
-  if [[ -n "${opt_dry_run}" ]]
-  then
-    args+=(-print)
-  else
-    args+=(-exec unlink '{}' ';')
-  fi
-  [[ -n "${opt_dry_run}" ]] && echo "Would delete:"
-  system /usr/bin/find "${args[@]}"
+   args=("${paths[@]}" -type l -lname '*/Cellar/*') 
+   if [[ -n "${opt_dry_run}" ]] 
+   then 
+     args+=(-print) 
+   else 
+     args+=(-exec unlink '{}' ';') 
+   fi 
+   [[ -n "${opt_dry_run}" ]] && echo "Would delete:"	 
+   system /bin/find "${args[@]}"
 fi
 
 for file in "${homebrew_files[@]}"
@@ -429,7 +448,7 @@ then
     else
       args+=(-delete)
     fi
-    execute_sudo /usr/bin/find "${args[@]}"
+    execute_sudo /bin/find "${args[@]}"
   fi
   args=("${paths[@]}" -depth -type d -empty)
   if [[ -n "${opt_dry_run}" ]]
@@ -439,7 +458,7 @@ then
   else
     args+=(-exec rmdir '{}' ';')
   fi
-  execute_sudo /usr/bin/find "${args[@]}"
+  execute_sudo /bin/find "${args[@]}"
 fi
 
 [[ -n "${opt_dry_run}" ]] && exit
