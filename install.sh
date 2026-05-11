@@ -190,8 +190,9 @@ then
   CACHE_HOME="${XDG_CACHE_HOME:-${HOME}/.cache}"
   HOMEBREW_CACHE="${CACHE_HOME}/Homebrew"
   
+  HOMEBREW_SERVER="https://harmonybrew.atomgit.com"
   HOMEBREW_BREW_TAR="brew.tar.gz"
-  HOMEBREW_BREW_TAR_REMOTE="https://harmonybrew.atomgit.com/brew/${HOMEBREW_BREW_TAR}"
+  HOMEBREW_BREW_TAR_REMOTE="${HOMEBREW_SERVER}/brew/${HOMEBREW_BREW_TAR}"
   HAVE_INSTALLED=""
 
   STAT_PRINTF=("/bin/stat" "-c")
@@ -824,6 +825,18 @@ EOABORT
     export HOMEBREW_CURL_PATH="${USABLE_CURL}"
     ohai "Found cURL: ${HOMEBREW_CURL_PATH}"
   fi
+fi
+
+# try connect to server
+details=$(curl --silent --show-error --connect-timeout 5 ${HOMEBREW_SERVER} 2>&1)
+if [[ $? -ne 0 ]]; then
+    abort "$(
+      cat <<EOABORT
+Error: Failed to connect to Harmonybrew server.
+details:
+${details}
+EOABORT
+    )"
 fi
 
 (
