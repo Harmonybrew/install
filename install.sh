@@ -596,6 +596,12 @@ EOS
   fi
 fi
 
+# Check if Homebrew is installed on OHOS.
+if [[ -n ${HOMEBREW_ON_OHOS} && -f "${HOMEBREW_REPOSITORY}/bin/brew" ]]
+then
+  abort "Homebrew is already installed. Please uninstall the old version first."
+fi
+
 ohai "This script will install:"
 echo "${HOMEBREW_PREFIX}/bin/brew"
 echo "${HOMEBREW_PREFIX}/share/doc/homebrew"
