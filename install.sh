@@ -217,8 +217,8 @@ else
 fi
 CHMOD=("/bin/chmod")
 MKDIR=("/bin/mkdir" "-p")
-HOMEBREW_BREW_DEFAULT_GIT_REMOTE="https://gitcode.com/Harmonybrew/brew.git"
-HOMEBREW_CORE_DEFAULT_GIT_REMOTE="https://gitcode.com/Harmonybrew/homebrew-core.git"
+HOMEBREW_BREW_DEFAULT_GIT_REMOTE="https://atomgit.com/Harmonybrew/brew.git"
+HOMEBREW_CORE_DEFAULT_GIT_REMOTE="https://atomgit.com/Harmonybrew/homebrew-core.git"
 
 # Use remote URLs of Homebrew repositories from environment if set.
 HOMEBREW_BREW_GIT_REMOTE="${HOMEBREW_BREW_GIT_REMOTE:-"${HOMEBREW_BREW_DEFAULT_GIT_REMOTE}"}"
