@@ -854,7 +854,6 @@ fi
   [[ $? == 0 ]] || return
 
   CURL_ARGS=(
-  "--disable"
   "--cookie" "/dev/null"
   "--globoff"
   "--fail"
