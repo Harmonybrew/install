@@ -190,8 +190,12 @@ then
   CACHE_HOME="${XDG_CACHE_HOME:-${HOME}/.cache}"
   HOMEBREW_CACHE="${CACHE_HOME}/Homebrew"
 
-  HOMEBREW_DEFAULT_SERVER="https://harmonybrew.atomgit.com"
-  HOMEBREW_SERVER="${HOMEBREW_SERVER:-${HOMEBREW_DEFAULT_SERVER}}"
+  if [[ -n "${HOMEBREW_BOTTLE_DOMAIN-}" ]]
+  then
+    HOMEBREW_SERVER="${HOMEBREW_BOTTLE_DOMAIN%/*}"
+  else
+    HOMEBREW_SERVER="https://harmonybrew.atomgit.com"
+  fi
 
   HOMEBREW_BREW_TAR="brew.tar.gz"
   HOMEBREW_BREW_TAR_REMOTE="${HOMEBREW_SERVER}/brew/${HOMEBREW_BREW_TAR}"
