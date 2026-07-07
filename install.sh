@@ -51,6 +51,50 @@ then
   fi
 fi
 
+require_harmonyos_at_least() {
+    req_num=$1; req_sp=$2
+    [ -n "$req_num" ] && [ -n "$req_sp" ] || return 1
+
+    uname -s 2>/dev/null | grep -q HarmonyOS || return 0
+    command -v param >/dev/null 2>&1 || return 0
+    param >/dev/null 2>&1 || return 0
+
+    # ver = last token, e.g. "6.1.0.117(SP68C00E100R13P3)"
+    ver=$(param get const.product.software.version 2>/dev/null | awk '{print $NF}')
+    [ -n "$ver" ] || { printf 'Error: empty version.\n' >&2; return 1; }
+
+    # Split on '(' via sed (avoids ${var%%(*} which trips toybox sh quoting).
+    num=$(printf '%s\n' "$ver" | sed 's/(.*//')
+    sp=$(printf '%s\n' "$ver" | sed -n 's/.*(\([^)]*\)).*/\1/p')
+
+    # Segment-wise compare num vs req_num -> gt / lt / eq.
+    cmp=$(
+        a=$num; b=$req_num
+        while :; do
+            ah=$(printf '%s\n' "$a" | sed 's/\..*//')
+            bh=$(printf '%s\n' "$b" | sed 's/\..*//')
+            [ -z "$ah" ] && [ -z "$bh" ] && { printf eq; exit; }
+            : ${ah:=0}; : ${bh:=0}
+            [ "$ah" -gt "$bh" ] && { printf gt; exit; }
+            [ "$ah" -lt "$bh" ] && { printf lt; exit; }
+            a=$(printf '%s\n' "$a" | sed -n '1s/^[^.]*\.//p')
+            b=$(printf '%s\n' "$b" | sed -n '1s/^[^.]*\.//p')
+        done
+    )
+
+    [ "$cmp" = gt ] && return 0
+    [ "$cmp" = lt ] && { printf 'Error: %s < %s(SP%s).\n' "$ver" "$req_num" "$req_sp" >&2; return 1; }
+
+    # equal -> need SP keyword present and SP number >= req_sp
+    case "$sp" in
+        SP*) spn=$(printf '%s\n' "$sp" | sed -e 's/^SP//' -e 's/[^0-9].*//' -e 's/[^0-9]//g')
+             [ -n "$spn" ] && [ "$spn" -ge "$req_sp" ] && return 0 ;;
+    esac
+    abort "System too old: ${ver} < ${req_num}(SP${req_sp})."
+}
+
+require_harmonyos_at_least "6.1.0.117" "68"
+
 # string formatters
 if [[ -t 1 ]]
 then
